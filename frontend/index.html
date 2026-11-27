@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SleTax — Proclamation No. 979/2016</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Noto+Sans+Ethiopic:wght@400;500;600&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="/static/styles.css" />
+  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+</head>
+<body>
+  <div class="app-shell" id="appShell">
+    <aside class="sessions-pane" id="sessionsPane">
+      <div class="sessions-top">
+        <span class="sessions-label">Sessions</span>
+        <button type="button" id="newChatBtn" class="new-chat-btn">+ New chat</button>
+      </div>
+      <div id="sessionsList" class="sessions-list"></div>
+    </aside>
+
+    <main class="chat-pane">
+      <header class="topbar">
+        <div class="brand-group">
+          <button
+            type="button"
+            id="toggleSessionsBtn"
+            class="hamburger-btn"
+            title="Toggle chat sessions"
+            aria-label="Toggle chat sessions"
+          >
+            <span></span>
+            <span></span>
+            <span></span>
+          </button>
+          <svg class="brand-logo" width="28" height="28" viewBox="0 0 28 28" fill="none" aria-hidden="true">
+            <rect x="2" y="2" width="24" height="24" rx="7" fill="#1e3f35" />
+            <path
+              d="M9 10.5C9 9.12 10.34 8 12 8H16C17.66 8 19 9.12 19 10.5C19 11.88 17.66 13 16 13H12C10.34 13 9 14.12 9 15.5C9 16.88 10.34 18 12 18H16C17.66 18 19 16.88 19 15.5"
+              stroke="#f4f3ee"
+              stroke-width="2"
+              stroke-linecap="round"
+            />
+          </svg>
+          <div>
+            <h1 class="brand-title">SleTax</h1>
+            <p class="brand-subtitle">Federal Income Tax Proclamation No. 979/2016</p>
+          </div>
+        </div>
+
+        <div class="controls-inline">
+          <button type="button" id="themeToggleBtn" class="ghost-btn" title="Switch light / dark theme">
+            Dark
+          </button>
+          <button type="button" id="clearChatBtn" class="ghost-btn">Clear</button>
+          <button type="button" id="toggleArticlesBtn" class="ghost-btn" title="Toggle retrieved articles drawer">
+            Articles
+          </button>
+        </div>
+      </header>
+
+      <section id="messages" class="messages-area" aria-live="polite">
+        <div class="empty-state" id="emptyState">
+          <p class="empty-title">Ask about income tax rules, brackets, exemptions, or obligations.</p>
+          <p class="empty-copy">Follow-ups stay in context within each chat, with cited proclamation articles on the side.</p>
+          <div class="starter-chips">
+            <button type="button" class="chip" data-q="What are the employment income tax brackets under Proclamation 979/2016?">
+              Employment tax brackets
+            </button>
+            <button type="button" class="chip" data-q="የንግድ ትርፍ ግብር መጠን እንዴት ይሰላል?">
+              የንግድ ትርፍ ግብር ስሌት
+            </button>
+            <button type="button" class="chip" data-q="What are the rules for withholding tax on payments?">
+              Withholding tax rules
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <form id="composerForm" class="composer-wrap">
+        <div class="context-row">
+          <input
+            type="text"
+            id="contextInput"
+            class="context-input"
+            placeholder="Optional taxpayer situation for this chat (e.g., sole proprietor, salaried employee)..."
+          />
+        </div>
+        <div class="input-box">
+          <textarea
+            id="questionInput"
+            rows="1"
+            placeholder="Ask a follow-up or new question in English or Amharic..."
+            required
+          ></textarea>
+          <button type="submit" id="sendBtn" class="send-btn" aria-label="Send question">
+            <span>Ask</span>
+          </button>
+        </div>
+        <div class="composer-meta-row">
+          <label class="toggle-pill" title="Use LLM reranking over retrieved chunks (slower)">
+            <input type="checkbox" id="rerankToggle" />
+            <span>Rerank</span>
+          </label>
+          <span class="disclaimer">
+            Legal reference information grounded in Proclamation No. 979/2016 — not formal tax advice.
+          </span>
+        </div>
+      </form>
+    </main>
+
+    <aside class="articles-drawer" id="articlesDrawer">
+      <div class="drawer-header">
+        <div>
+          <h2 class="drawer-title">Retrieved Articles</h2>
+          <p class="drawer-meta" id="drawerMeta">No query run yet</p>
+        </div>
+      </div>
+      <div id="sourcesList" class="sources-list">
+        <div class="drawer-empty">
+          Articles matched for your active response will appear here with page numbers and excerpts.
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

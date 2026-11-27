@@ -1,0 +1,19 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+.env
+
+# Generated data & vector store
+data/chroma_db/
+data/index/
+data/processed/
+
+# Optional: add if PDFs are large or uploaded after deployment
+# data/corpus/
