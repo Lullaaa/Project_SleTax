@@ -8,12 +8,8 @@ wheels/
 
 # Virtual environments
 .venv
+
+# Secrets: never commit these
 .env
-
-# Generated data & vector store
-data/chroma_db/
-data/index/
-data/processed/
-
-# Optional: add if PDFs are large or uploaded after deployment
-# data/corpus/
+.env.*
+!.env.example

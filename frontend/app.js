@@ -255,6 +255,14 @@ function renderSessionsList() {
   });
 }
 
+const AM_RE = /[\u1200-\u137F]/;
+function markLanguage(el, text) {
+  if (AM_RE.test(text || "")) {
+    el.lang = "am";
+    el.setAttribute("translate", "no");
+  }
+}
+
 function appendUserBubble(text) {
   if (emptyStateEl) emptyStateEl.style.display = "none";
 
@@ -264,6 +272,7 @@ function appendUserBubble(text) {
   const bubble = document.createElement("div");
   bubble.className = "bubble";
   bubble.textContent = text;
+  markLanguage(bubble, text);
 
   row.appendChild(bubble);
   messagesEl.appendChild(row);
@@ -287,6 +296,7 @@ function appendAssistantBubble(data, autoSelect = true, animateReveal = false) {
 
   const bubble = document.createElement("div");
   bubble.className = "bubble md-body";
+  markLanguage(bubble, data.answer);
 
   const footer = document.createElement("div");
   footer.className = "msg-footer";
@@ -327,6 +337,7 @@ function appendAssistantBubble(data, autoSelect = true, animateReveal = false) {
   if (autoSelect) {
     selectAssistantRow(row, data);
   }
+  return { row, bubble, metaText };
 }
 
 function renderActiveSession() {
@@ -455,7 +466,7 @@ composerForm.addEventListener("submit", async (e) => {
   const loadingRow = createRetrievingRow();
 
   try {
-    const res = await fetch("/api/chat", {
+    const res = await fetch("/api/chat/stream", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -467,25 +478,105 @@ composerForm.addEventListener("submit", async (e) => {
       }),
     });
 
-    if (!res.ok) {
+    if (!res.ok || !res.body) {
       const errBody = await res.json().catch(() => ({}));
       throw new Error(errBody.detail || `Request failed with status ${res.status}`);
     }
 
-    const data = await res.json();
-    stopRetrievingAnimation();
-    loadingRow.remove();
-
+    // The assistant message object is filled in as events arrive.
     const assistantMsg = {
       role: "assistant",
-      answer: data.answer,
-      english_query: data.english_query || "",
-      sources: data.sources || [],
-      reranked: Boolean(data.reranked),
+      answer: "",
+      english_query: "",
+      sources: [],
+      reranked: false,
+      is_amharic: false,
     };
+    let ui = null;
+    let shown = 0;
+    let streamDone = false;
+    let timer = null;
+
+    // Typewriter reveal: shows text smoothly and speeds up when a lot of text has arrived.
+    const startTyping = () => {
+      timer = setInterval(() => {
+        if (!ui || !ui.bubble.isConnected) {
+          clearInterval(timer);
+          return;
+        }
+        const total = assistantMsg.answer.length;
+        const backlog = total - shown;
+        if (backlog > 0) {
+          const step = Math.max(2, Math.ceil(backlog / 18));
+          shown = Math.min(total, shown + step);
+          ui.bubble.innerHTML = renderMarkdownSafe(assistantMsg.answer.slice(0, shown));
+          messagesEl.scrollTop = messagesEl.scrollHeight;
+        }
+        if (streamDone && shown >= assistantMsg.answer.length) {
+          clearInterval(timer);
+        }
+      }, 16);
+    };
+
+    // The assistant bubble is created only when the first piece of text arrives,
+    // so the "retrieving" animation stays visible until then (no empty bubble).
+    const ensureBubble = () => {
+      if (ui) return;
+      stopRetrievingAnimation();
+      loadingRow.remove();
+      ui = appendAssistantBubble(assistantMsg, true, false);
+      startTyping();
+    };
+
+    const handleEvent = (rawEvent) => {
+      let name = "message";
+      let dataLine = "";
+      for (const line of rawEvent.split("\n")) {
+        if (line.startsWith("event:")) name = line.slice(6).trim();
+        else if (line.startsWith("data:")) dataLine += line.slice(5).trim();
+      }
+      if (!dataLine) return;
+      const payload = JSON.parse(dataLine);
+
+      if (name === "meta") {
+        assistantMsg.english_query = payload.english_query || "";
+        assistantMsg.sources = payload.sources || [];
+        assistantMsg.reranked = Boolean(payload.reranked);
+        assistantMsg.is_amharic = Boolean(payload.is_amharic);
+      } else if (name === "delta") {
+        assistantMsg.answer += payload.text || "";
+        ensureBubble();
+        if (assistantMsg.is_amharic) {
+          ui.bubble.lang = "am";
+          ui.bubble.setAttribute("translate", "no");
+        }
+      } else if (name === "error") {
+        throw new Error(payload.detail || "The assistant could not answer.");
+      }
+    };
+
+    try {
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let sep;
+        while ((sep = buffer.indexOf("\n\n")) >= 0) {
+          const rawEvent = buffer.slice(0, sep);
+          buffer = buffer.slice(sep + 2);
+          handleEvent(rawEvent);
+        }
+      }
+    } finally {
+      streamDone = true; // lets the typewriter finish and stop, even after an error
+    }
+
+    ensureBubble();
     session.messages.push(assistantMsg);
     saveState();
-    appendAssistantBubble(assistantMsg, true, true);
   } catch (err) {
     stopRetrievingAnimation();
     loadingRow.remove();

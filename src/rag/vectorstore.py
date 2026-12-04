@@ -3,6 +3,7 @@ import json
 import os
 import re
 import shutil
+import time
 from pathlib import Path
 from dotenv import load_dotenv
 from langchain_chroma import Chroma
@@ -142,6 +143,7 @@ class HybridLegalRetriever:
         self.rrf_k = rrf_k
         tokenized_corpus = [_tokenize(d.page_content) for d in documents]
         self.bm25 = BM25Okapi(tokenized_corpus)
+        self._query_vec_cache: dict[str, list[float]] = {}
 
     def _bm25_search(self, query: str, top_n: int = 15) -> list[Document]:
         tokens = _tokenize(query)
@@ -151,9 +153,24 @@ class HybridLegalRetriever:
         ranked_indices = sorted(range(len(scores)), key=lambda i: scores[i], reverse=True)
         return [self.documents[i] for i in ranked_indices[:top_n] if scores[i] > 0]
 
+    def _vector_search(self, query: str, top_n: int) -> list[Document]:
+        """Semantic search. The query embedding (one network call) is cached for repeated questions."""
+        key = query.strip().lower()
+        try:
+            vec = self._query_vec_cache.get(key)
+            if vec is None:
+                vec = self.vectorstore.embeddings.embed_query(query)
+                if len(self._query_vec_cache) > 512:
+                    self._query_vec_cache.clear()
+                self._query_vec_cache[key] = vec
+            return self.vectorstore.similarity_search_by_vector(vec, k=top_n)
+        except Exception:
+            # Fall back to the standard path if the cached-vector route is unavailable
+            return self.vectorstore.similarity_search(query, k=top_n)
+
     def search(self, query: str, k: int = 5, candidate_pool: int = 15) -> list[Document]:
         bm25_docs = self._bm25_search(query, top_n=candidate_pool)
-        vector_docs = self.vectorstore.similarity_search(query, k=candidate_pool)
+        vector_docs = self._vector_search(query, candidate_pool)
 
         rrf_scores: dict[str, float] = {}
 
@@ -206,12 +223,30 @@ def build_vectorstore(
         )
         return store, docs
 
-    store = Chroma.from_documents(
-        documents=docs,
-        embedding=embeddings,
+    # Embed in small batches with pauses: the Gemini free tier allows only ~100 embedding
+    # requests per minute, and the document has more chunks than that.
+    store = Chroma(
         collection_name=COLLECTION_NAME,
+        embedding_function=embeddings,
         persist_directory=str(persist_dir),
     )
+    batch_size = 40
+    for start in range(0, len(docs), batch_size):
+        batch = docs[start:start + batch_size]
+        for attempt in range(6):
+            try:
+                store.add_documents(batch, ids=[d.metadata["chunk_id"] for d in batch])
+                break
+            except Exception as exc:
+                text = str(exc)
+                if ("429" in text or "RESOURCE_EXHAUSTED" in text) and attempt < 5:
+                    print("Rate limit reached, waiting 60 seconds before retrying...")
+                    time.sleep(60)
+                    continue
+                raise
+        print(f"Embedded {min(start + batch_size, len(docs))}/{len(docs)} chunks")
+        if start + batch_size < len(docs):
+            time.sleep(30)  # stay under the per-minute limit
     print(f"Indexed {len(docs)} chunks across 102 articles into '{persist_dir}'.")
     return store, docs
 

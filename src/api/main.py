@@ -2,11 +2,12 @@ from pathlib import Path
 from typing import Literal
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+import json
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from src.rag.chain import ask_sletax
+from src.rag.chain import ask_sletax, prepare_answer, stream_answer
 
 app = FastAPI(title="SleTax API", version="0.1.0")
 
@@ -48,6 +49,7 @@ class ChatResponse(BaseModel):
     is_amharic: bool
     reranked: bool
     sources: list[SourceItem]
+    timings: dict[str, float] = Field(default_factory=dict)
 
 
 def _build_context_with_history(user_context: str, history: list[HistoryTurn]) -> str:
@@ -69,6 +71,17 @@ def _build_context_with_history(user_context: str, history: list[HistoryTurn]) -
     return "\n\n".join(sections)
 
 
+def _last_user_question(history: list[HistoryTurn]) -> str:
+    for turn in reversed(history):
+        if turn.role == "user" and turn.content.strip():
+            return turn.content.strip()
+    return ""
+
+
+def _sse(event: str, data: dict) -> str:
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
 @app.get("/api/health")
 def health_check() -> dict[str, str]:
     return {"status": "ok"}
@@ -83,10 +96,44 @@ def chat_endpoint(payload: ChatRequest) -> ChatResponse:
             user_context=effective_context,
             k=payload.k,
             use_reranker=payload.use_reranker,
+            prev_question=_last_user_question(payload.history),
         )
         return ChatResponse(**result)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@app.post("/api/chat/stream")
+def chat_stream(payload: ChatRequest) -> StreamingResponse:
+    """Server-sent events: 'meta' (sources) first, then 'delta' text pieces, then 'done'."""
+
+    def event_stream():
+        try:
+            effective_context = _build_context_with_history(payload.user_context, payload.history)
+            prep = prepare_answer(
+                question=payload.question,
+                user_context=effective_context,
+                k=payload.k,
+                use_reranker=payload.use_reranker,
+                prev_question=_last_user_question(payload.history),
+            )
+            yield _sse("meta", {
+                "english_query": prep["english_query"],
+                "is_amharic": prep["is_amharic"],
+                "reranked": prep["reranked"],
+                "sources": prep["sources"],
+            })
+            for piece in stream_answer(prep):
+                yield _sse("delta", {"text": piece})
+            yield _sse("done", {"timings": prep["timings"]})
+        except Exception as exc:  # surfaced to the UI as an error message
+            yield _sse("error", {"detail": str(exc)})
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 if FRONTEND_DIR.exists():
@@ -98,4 +145,4 @@ def serve_index():
     index_file = FRONTEND_DIR / "index.html"
     if index_file.exists():
         return FileResponse(index_file)
-    return {"message": "SleTax API running. Add frontend/index.html to view the UI."}
+    return {"message": "SleTax API running. Add frontend/index.html to view the UI."}
