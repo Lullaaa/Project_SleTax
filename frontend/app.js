@@ -20,7 +20,6 @@ const drawerMetaEl = document.getElementById("drawerMeta");
 
 let selectedAssistantRow = null;
 let stepTimer = null;
-let typingTimer = null;
 
 const retrievalSteps = [
   "Searching proclamation excerpts",
@@ -81,45 +80,19 @@ toggleArticlesBtn.addEventListener("click", () => {
 
 function renderMarkdownSafe(markdownText) {
   const raw = markdownText || "";
-  if (window.marked && typeof window.marked.parse === "function") {
-    return window.marked.parse(raw, { breaks: true });
+  if (
+    window.marked &&
+    typeof window.marked.parse === "function" &&
+    window.DOMPurify &&
+    typeof window.DOMPurify.sanitize === "function"
+  ) {
+    return window.DOMPurify.sanitize(window.marked.parse(raw, { breaks: true }));
   }
   return raw
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
     .replaceAll("\n", "<br>");
-}
-
-function stopTypingAnimation() {
-  if (typingTimer) {
-    clearInterval(typingTimer);
-    typingTimer = null;
-  }
-}
-
-function typeMarkdownIntoBubble(bubbleEl, fullText, onDone) {
-  stopTypingAnimation();
-  const text = fullText || "";
-  if (!text) {
-    bubbleEl.innerHTML = "";
-    if (onDone) onDone();
-    return;
-  }
-
-  const step = text.length > 900 ? 10 : text.length > 400 ? 6 : 3;
-  let index = 0;
-
-  typingTimer = setInterval(() => {
-    index = Math.min(text.length, index + step);
-    bubbleEl.innerHTML = renderMarkdownSafe(text.slice(0, index));
-    messagesEl.scrollTop = messagesEl.scrollHeight;
-
-    if (index >= text.length) {
-      stopTypingAnimation();
-      if (onDone) onDone();
-    }
-  }, 16);
 }
 
 function createSession() {
@@ -288,7 +261,7 @@ function selectAssistantRow(row, data) {
   renderSources(data.sources || [], data.english_query || "");
 }
 
-function appendAssistantBubble(data, autoSelect = true, animateReveal = false) {
+function appendAssistantBubble(data, autoSelect = true) {
   if (emptyStateEl) emptyStateEl.style.display = "none";
 
   const row = document.createElement("div");
@@ -325,14 +298,8 @@ function appendAssistantBubble(data, autoSelect = true, animateReveal = false) {
   row.append(bubble, footer);
   messagesEl.appendChild(row);
 
-  if (animateReveal) {
-    typeMarkdownIntoBubble(bubble, data.answer, () => {
-      messagesEl.scrollTop = messagesEl.scrollHeight;
-    });
-  } else {
-    bubble.innerHTML = renderMarkdownSafe(data.answer);
-    messagesEl.scrollTop = messagesEl.scrollHeight;
-  }
+  bubble.innerHTML = renderMarkdownSafe(data.answer);
+  messagesEl.scrollTop = messagesEl.scrollHeight;
 
   if (autoSelect) {
     selectAssistantRow(row, data);
@@ -342,7 +309,6 @@ function appendAssistantBubble(data, autoSelect = true, animateReveal = false) {
 
 function renderActiveSession() {
   stopRetrievingAnimation();
-  stopTypingAnimation();
   renderSessionsList();
 
   const session = getActiveSession();
@@ -360,7 +326,7 @@ function renderActiveSession() {
     if (msg.role === "user") {
       appendUserBubble(msg.content);
     } else if (msg.role === "assistant") {
-      appendAssistantBubble(msg, false, false);
+      appendAssistantBubble(msg, false);
       lastAssistant = msg;
     }
   });
@@ -473,7 +439,6 @@ composerForm.addEventListener("submit", async (e) => {
         question,
         user_context: session.userContext || "",
         history: priorHistory,
-        k: 4,
         use_reranker: rerankToggle.checked,
       }),
     });
@@ -524,7 +489,7 @@ composerForm.addEventListener("submit", async (e) => {
       if (ui) return;
       stopRetrievingAnimation();
       loadingRow.remove();
-      ui = appendAssistantBubble(assistantMsg, true, false);
+      ui = appendAssistantBubble(assistantMsg, true);
       startTyping();
     };
 
@@ -590,7 +555,7 @@ composerForm.addEventListener("submit", async (e) => {
     };
     session.messages.push(errMsg);
     saveState();
-    appendAssistantBubble(errMsg, true, false);
+    appendAssistantBubble(errMsg, true);
   } finally {
     sendBtn.disabled = false;
     questionInput.focus();

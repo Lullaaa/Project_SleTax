@@ -183,14 +183,19 @@ class HybridLegalRetriever:
             if cid:
                 rrf_scores[cid] = rrf_scores.get(cid, 0.0) + (1.0 / (self.rrf_k + rank))
 
-        # Pin explicit Article N matches if the user named an article number directly
+        # Pin at most 2 explicitly named articles (best-scoring chunk each) so
+        # pinned articles cannot fill all k slots.
         pinned_ids: list[str] = []
-        mentioned_articles = {int(m) for m in ARTICLE_REF_RE.findall(query)}
-        if mentioned_articles:
-            for doc in self.documents:
-                if doc.metadata.get("article_number") in mentioned_articles:
-                    cid = doc.metadata["chunk_id"]
-                    pinned_ids.append(cid)
+        mentioned_articles = list(dict.fromkeys(int(m) for m in ARTICLE_REF_RE.findall(query)))[:2]
+        for art_num in mentioned_articles:
+            art_cids = [
+                doc.metadata["chunk_id"]
+                for doc in self.documents
+                if doc.metadata.get("article_number") == art_num
+            ]
+            if art_cids:
+                best_cid = max(art_cids, key=lambda cid: rrf_scores.get(cid, -1.0))
+                pinned_ids.append(best_cid)
 
         sorted_ids = sorted(rrf_scores.keys(), key=lambda cid: rrf_scores[cid], reverse=True)
         merged_ids = list(dict.fromkeys(pinned_ids + sorted_ids))

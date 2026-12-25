@@ -1,20 +1,46 @@
+from contextlib import asynccontextmanager
+import json
+import logging
+import os
 from pathlib import Path
 from typing import Literal
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-import json
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from src.rag.chain import ask_sletax, prepare_answer, stream_answer
+from src.rag.chain import ask_sletax, get_llm, prepare_answer, stream_answer
+from src.rag.vectorstore import get_hybrid_retriever
 
-app = FastAPI(title="SleTax API", version="0.1.0")
+logger = logging.getLogger(__name__)
+
+DEFAULT_ALLOWED_ORIGINS = "http://localhost:8000,https://project-sletax.onrender.com"
+GENERIC_ERROR_MESSAGE = "Something went wrong while processing your request. Please try again."
+
+
+def _get_allowed_origins() -> list[str]:
+    raw = os.getenv("ALLOWED_ORIGINS", DEFAULT_ALLOWED_ORIGINS)
+    return [origin.strip() for origin in raw.split(",") if origin.strip()]
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    try:
+        get_llm()
+        retriever = get_hybrid_retriever()
+        retriever.search("income tax", k=1)
+    except Exception as exc:
+        print(f"[warmup] Warm-up failed (continuing startup): {exc}")
+    yield
+
+
+app = FastAPI(title="SleTax API", version="0.1.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
+    allow_origins=_get_allowed_origins(),
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -100,7 +126,8 @@ def chat_endpoint(payload: ChatRequest) -> ChatResponse:
         )
         return ChatResponse(**result)
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
+        logger.exception("Error handling /api/chat")
+        raise HTTPException(status_code=500, detail=GENERIC_ERROR_MESSAGE) from exc
 
 
 @app.post("/api/chat/stream")
@@ -126,8 +153,9 @@ def chat_stream(payload: ChatRequest) -> StreamingResponse:
             for piece in stream_answer(prep):
                 yield _sse("delta", {"text": piece})
             yield _sse("done", {"timings": prep["timings"]})
-        except Exception as exc:  # surfaced to the UI as an error message
-            yield _sse("error", {"detail": str(exc)})
+        except Exception:  # surfaced to the UI as a generic error message
+            logger.exception("Error handling /api/chat/stream")
+            yield _sse("error", {"detail": GENERIC_ERROR_MESSAGE})
 
     return StreamingResponse(
         event_stream(),
